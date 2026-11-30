@@ -2,6 +2,7 @@
 
 from fastapi import FastAPI
 
+from app.api import auth
 from app.schemas import HealthResponse
 
 app = FastAPI(
@@ -10,9 +11,7 @@ app = FastAPI(
     description="Multi-agent e-commerce customer support backend.",
 )
 
-# Routers get added here as each step is built, e.g.:
-# from app.api import auth, chat, admin
-# app.include_router(auth.router)
+app.include_router(auth.router)
 
 
 @app.get("/health", response_model=HealthResponse, tags=["system"])

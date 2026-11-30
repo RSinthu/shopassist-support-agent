@@ -104,6 +104,14 @@ class OrderItem(Base):
     order: Mapped[Order] = relationship(back_populates="items")
     product: Mapped[Product] = relationship()
 
+    @property
+    def sku(self) -> str:
+        return self.product.sku
+
+    @property
+    def product_name(self) -> str:
+        return self.product.name
+
 
 class SupportRequest(Base):
     __tablename__ = "support_requests"
