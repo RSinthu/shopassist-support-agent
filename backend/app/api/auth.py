@@ -9,9 +9,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
+from app.auth.deps import CurrentUser
 from app.auth.security import create_access_token
 from app.db.database import get_db
-from app.schemas import TokenResponse
+from app.schemas import TokenResponse, UserOut
 from app.services.users import authenticate_user
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -31,3 +32,9 @@ def login(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return TokenResponse(access_token=create_access_token(user.id, user.role))
+
+
+@router.get("/me", response_model=UserOut)
+def me(user: CurrentUser) -> UserOut:
+    """The logged-in user's own profile."""
+    return UserOut.model_validate(user)
