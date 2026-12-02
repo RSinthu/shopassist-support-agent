@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr = SecretStr("change-me-in-env")
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 60
+    guest_token_minutes: int = 15  # guests prove less (order number + email), so their tokens live shorter
 
     # LLM
     openai_api_key: SecretStr | None = None

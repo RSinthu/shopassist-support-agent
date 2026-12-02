@@ -6,7 +6,7 @@ and an email only in the user's own profile.
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.db.models import OrderStatus, Role
 
@@ -18,6 +18,11 @@ class HealthResponse(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+
+
+class GuestLoginRequest(BaseModel):
+    order_number: str = Field(min_length=1, max_length=20, examples=["ORD1004"])
+    email: str = Field(min_length=3, max_length=255, examples=["sneha@example.com"])
 
 
 class UserOut(BaseModel):

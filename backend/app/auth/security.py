@@ -23,16 +23,26 @@ def verify_password(password: str, hashed: str) -> bool:
     return _password_hash.verify(password, hashed)
 
 
-def create_access_token(user_id: int, role: Role) -> str:
+USER_TOKEN = "user"  # full login with a password
+GUEST_TOKEN = "guest"  # order number + email; unlocks one order only
+
+
+def _encode(claims: dict, minutes: int) -> str:
     settings = get_settings()
     now = datetime.now(UTC)
-    claims = {
-        "sub": str(user_id),
-        "role": role.value,
-        "iat": now,
-        "exp": now + timedelta(minutes=settings.access_token_minutes),
-    }
+    claims = {**claims, "iat": now, "exp": now + timedelta(minutes=minutes)}
     return jwt.encode(claims, settings.jwt_secret.get_secret_value(), algorithm=settings.jwt_algorithm)
+
+
+def create_access_token(user_id: int, role: Role) -> str:
+    claims = {"sub": str(user_id), "typ": USER_TOKEN, "role": role.value}
+    return _encode(claims, get_settings().access_token_minutes)
+
+
+def create_guest_token(user_id: int, order_number: str) -> str:
+    """Token for the owner of one order, limited to that order and a short lifetime."""
+    claims = {"sub": str(user_id), "typ": GUEST_TOKEN, "order": order_number}
+    return _encode(claims, get_settings().guest_token_minutes)
 
 
 def decode_access_token(token: str) -> dict:
@@ -42,5 +52,5 @@ def decode_access_token(token: str) -> dict:
         token,
         settings.jwt_secret.get_secret_value(),
         algorithms=[settings.jwt_algorithm],
-        options={"require": ["sub", "exp"]},
+        options={"require": ["sub", "exp", "typ"]},
     )

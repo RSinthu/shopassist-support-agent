@@ -10,9 +10,10 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
 from app.auth.deps import CurrentUser
-from app.auth.security import create_access_token
+from app.auth.security import create_access_token, create_guest_token
 from app.db.database import get_db
-from app.schemas import TokenResponse, UserOut
+from app.schemas import GuestLoginRequest, TokenResponse, UserOut
+from app.services.orders import verify_guest
 from app.services.users import authenticate_user
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -32,6 +33,16 @@ def login(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return TokenResponse(access_token=create_access_token(user.id, user.role))
+
+
+@router.post("/guest", response_model=TokenResponse)
+def guest_login(body: GuestLoginRequest, db: Annotated[Session, Depends(get_db)]) -> TokenResponse:
+    """No password: order number + the email on that order. The token can only view that one order."""
+    order = verify_guest(db, body.order_number, body.email)
+    if order is None:
+        # Same message for unknown order and wrong email, so neither can be probed.
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Order number and email don't match")
+    return TokenResponse(access_token=create_guest_token(order.user_id, order.order_number))
 
 
 @router.get("/me", response_model=UserOut)

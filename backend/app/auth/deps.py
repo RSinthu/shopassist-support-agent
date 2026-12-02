@@ -1,10 +1,12 @@
-"""FastAPI dependencies that turn the request's token into a User.
+"""FastAPI dependencies that turn the request's token into who is calling.
 
 Use them in routes as:
-    def route(user: CurrentUser): ...    -> any logged-in user, else 401
+    def route(caller: AnyCaller): ...    -> logged-in user OR guest (check caller.can_see(order))
+    def route(user: CurrentUser): ...    -> logged-in users only; no token 401, guest 403
     def route(admin: AdminUser): ...     -> admins only, else 403
 """
 
+from dataclasses import dataclass
 from typing import Annotated
 
 import jwt
@@ -12,7 +14,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
-from app.auth.security import decode_access_token
+from app.auth.security import GUEST_TOKEN, USER_TOKEN, decode_access_token
 from app.db.database import get_db
 from app.db.models import Role, User
 
@@ -26,12 +28,27 @@ _UNAUTHORIZED = HTTPException(
 )
 
 
-def get_current_user(
+@dataclass(frozen=True)
+class Caller:
+    user: User  # for a guest: the owner of the order they verified
+    guest_order: str | None = None  # set only for guests: the one order they may see
+
+    @property
+    def is_guest(self) -> bool:
+        return self.guest_order is not None
+
+    def can_see(self, order_number: str) -> bool:
+        """Guests are limited to their one order; ownership is still checked by the order service."""
+        return not self.is_guest or order_number.strip().upper() == self.guest_order
+
+
+def get_caller(
     token: Annotated[str, Depends(oauth2_scheme)],
     db: Annotated[Session, Depends(get_db)],
-) -> User:
+) -> Caller:
     try:
-        user_id = int(decode_access_token(token)["sub"])
+        claims = decode_access_token(token)
+        user_id = int(claims["sub"])
     except (jwt.InvalidTokenError, ValueError):
         raise _UNAUTHORIZED
     # Load from the database rather than trusting the token alone:
@@ -39,7 +56,20 @@ def get_current_user(
     user = db.get(User, user_id)
     if user is None:
         raise _UNAUTHORIZED
-    return user
+    if claims["typ"] == USER_TOKEN:
+        return Caller(user=user)
+    if claims["typ"] == GUEST_TOKEN and isinstance(claims.get("order"), str):
+        return Caller(user=user, guest_order=claims["order"])
+    raise _UNAUTHORIZED
+
+
+AnyCaller = Annotated[Caller, Depends(get_caller)]
+
+
+def get_current_user(caller: AnyCaller) -> User:
+    if caller.is_guest:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Please log in with your password to do this")
+    return caller.user
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
