@@ -8,7 +8,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.db.models import OrderStatus, Role
+from app.db.models import OrderStatus, RequestType, Role
+from app.services.rules import Decision
 
 
 class HealthResponse(BaseModel):
@@ -53,3 +54,10 @@ class OrderOut(BaseModel):
     ordered_at: datetime
     delivered_at: datetime | None
     items: list[OrderItemOut]
+
+
+class EligibilityOut(BaseModel):
+    order_number: str
+    action: RequestType
+    decision: Decision  # approve = can be done now, review = needs an admin, refuse = not possible
+    reason: str

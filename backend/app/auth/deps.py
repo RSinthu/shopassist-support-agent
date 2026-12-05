@@ -42,25 +42,36 @@ class Caller:
         return not self.is_guest or order_number.strip().upper() == self.guest_order
 
 
-def get_caller(
-    token: Annotated[str, Depends(oauth2_scheme)],
-    db: Annotated[Session, Depends(get_db)],
-) -> Caller:
+def resolve_caller(db: Session, token: str) -> Caller | None:
+    """Token -> Caller, or None if the token is invalid, expired or its user is gone.
+
+    Shared by the REST API (get_caller below) and the MCP server, so both check tokens the same way.
+    """
     try:
         claims = decode_access_token(token)
         user_id = int(claims["sub"])
     except (jwt.InvalidTokenError, ValueError):
-        raise _UNAUTHORIZED
+        return None
     # Load from the database rather than trusting the token alone:
     # a deleted user loses access, and the role always comes from the database.
     user = db.get(User, user_id)
     if user is None:
-        raise _UNAUTHORIZED
+        return None
     if claims["typ"] == USER_TOKEN:
         return Caller(user=user)
     if claims["typ"] == GUEST_TOKEN and isinstance(claims.get("order"), str):
         return Caller(user=user, guest_order=claims["order"])
-    raise _UNAUTHORIZED
+    return None
+
+
+def get_caller(
+    token: Annotated[str, Depends(oauth2_scheme)],
+    db: Annotated[Session, Depends(get_db)],
+) -> Caller:
+    caller = resolve_caller(db, token)
+    if caller is None:
+        raise _UNAUTHORIZED
+    return caller
 
 
 AnyCaller = Annotated[Caller, Depends(get_caller)]
