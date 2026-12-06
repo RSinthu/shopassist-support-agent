@@ -61,3 +61,10 @@ class EligibilityOut(BaseModel):
     action: RequestType
     decision: Decision  # approve = can be done now, review = needs an admin, refuse = not possible
     reason: str
+
+
+class ActionOut(BaseModel):
+    order_number: str
+    action: RequestType
+    decision: Decision  # approve = done, review = sent to an admin, refuse = nothing was changed
+    message: str

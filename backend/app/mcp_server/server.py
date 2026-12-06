@@ -11,22 +11,23 @@ Like the REST routes, every tool is a thin wrapper around app.services:
 
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractContextManager, asynccontextmanager
-from typing import Literal
+from typing import Annotated, Literal
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
+from pydantic import Field
 from sqlalchemy.orm import Session
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.auth.deps import Caller, resolve_caller
 from app.db.database import SessionLocal
 from app.db.models import Order, RequestType
-from app.schemas import EligibilityOut, OrderOut
+from app.schemas import ActionOut, EligibilityOut, OrderOut
+from app.services import support_requests
 from app.services.orders import get_order as find_order
 from app.services.orders import list_orders
-from app.services.rules import RuleResult, can_cancel, can_refund, can_return
-from app.services.support_requests import refunded_so_far
+from app.services.rules import RuleResult, can_cancel
 
 mcp = MCPServer(
     name="ShopAssist",
@@ -38,6 +39,10 @@ mcp = MCPServer(
 session_factory: Callable[[], AbstractContextManager[Session]] = SessionLocal
 
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+_CHANGES_DATA = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
+_DESTRUCTIVE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
+
+Reason = Annotated[str | None, Field(max_length=500, description="The customer's reason, in their own words.")]
 
 
 def _caller(ctx: Context, db: Session) -> Caller:
@@ -48,6 +53,14 @@ def _caller(ctx: Context, db: Session) -> Caller:
     caller = resolve_caller(db, token.strip())
     if caller is None:
         raise ToolError("The customer's session has expired. Ask them to log in again.")
+    return caller
+
+
+def _customer(ctx: Context, db: Session) -> Caller:
+    """Changing an order needs a full password login; a guest token is read-only."""
+    caller = _caller(ctx, db)
+    if caller.is_guest:
+        raise ToolError("Guests can only view their order. Ask the customer to log in with their password to make changes.")
     return caller
 
 
@@ -87,7 +100,7 @@ def check_eligibility(
 
     decision: "approve" = can be done right away, "review" = possible but a team member must approve it,
     "refuse" = not possible (the reason says why and what to do instead).
-    For a refund, pass the amount in rupees; leave it out to check a refund of the full remaining amount.
+    For a refund, pass the amount in LKR; leave it out to check a refund of the full remaining amount.
     """
     with session_factory() as db:
         order = _visible_order(db, _caller(ctx, db), order_number)
@@ -95,13 +108,59 @@ def check_eligibility(
         if action == "cancel":
             result = can_cancel(order)
         elif action == "return":
-            result = can_return(order)
+            result = support_requests.check_return(db, order)
         else:
-            already = refunded_so_far(db, order.id)
-            result = can_refund(order, amount if amount is not None else order.total - already, already)
+            result = support_requests.check_refund(db, order, amount)
         return EligibilityOut(
             order_number=order.order_number, action=RequestType(action), decision=result.decision, reason=result.reason
         )
+
+
+# --- write tools -------------------------------------------------------------------------
+# The agent must get the customer's explicit "yes" before calling these.
+# The rules are checked again inside the service, so a skipped or stale check can't do harm.
+
+
+def _action_out(order: Order, action: RequestType, outcome: support_requests.Outcome) -> ActionOut:
+    return ActionOut(order_number=order.order_number, action=action, decision=outcome.decision, message=outcome.message)
+
+
+@mcp.tool(annotations=_DESTRUCTIVE)
+def cancel_order(order_number: str, ctx: Context) -> ActionOut:
+    """Cancel an order that hasn't shipped yet. Call only after the customer has confirmed they want it cancelled.
+
+    decision "approve" = cancelled; "refuse" = nothing changed (the message says why).
+    """
+    with session_factory() as db:
+        caller = _customer(ctx, db)
+        order = _visible_order(db, caller, order_number)
+        return _action_out(order, RequestType.CANCEL, support_requests.cancel_order(db, caller.user, order))
+
+
+@mcp.tool(annotations=_CHANGES_DATA)
+def request_return(order_number: str, ctx: Context, reason: Reason = None) -> ActionOut:
+    """Request a return for a delivered order. Call only after the customer has confirmed.
+
+    decision "approve" = return approved now; "review" = sent to a team member, who decides;
+    "refuse" = nothing changed (the message says why).
+    """
+    with session_factory() as db:
+        caller = _customer(ctx, db)
+        order = _visible_order(db, caller, order_number)
+        return _action_out(order, RequestType.RETURN, support_requests.request_return(db, caller.user, order, reason))
+
+
+@mcp.tool(annotations=_CHANGES_DATA)
+def request_refund(order_number: str, amount: int, ctx: Context, reason: Reason = None) -> ActionOut:
+    """Request a refund of `amount` LKR on a delivered order. Call only after the customer has confirmed the amount.
+
+    decision "approve" = refund approved now; "review" = sent to a team member, who decides;
+    "refuse" = nothing changed (the message says why).
+    """
+    with session_factory() as db:
+        caller = _customer(ctx, db)
+        order = _visible_order(db, caller, order_number)
+        return _action_out(order, RequestType.REFUND, support_requests.request_refund(db, caller.user, order, amount, reason))
 
 
 class MCPHttpApp:

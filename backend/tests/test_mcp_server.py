@@ -55,14 +55,22 @@ def customer_token(users, email: str) -> str:
 # --- the tool list -----------------------------------------------------------------
 
 
-def test_lists_read_only_tools_without_any_customer_id_argument(mcp_client):
+def test_lists_tools_without_any_customer_id_argument(mcp_client):
     tools = {t["name"]: t for t in rpc(mcp_client, "tools/list")["tools"]}
-    assert set(tools) == {"get_my_orders", "get_order", "check_eligibility"}
-    assert all(t["annotations"]["readOnlyHint"] for t in tools.values())
+    read_only = {"get_my_orders", "get_order", "check_eligibility"}
+    assert set(tools) == read_only | {"cancel_order", "request_return", "request_refund"}
+    assert all(tools[name]["annotations"]["readOnlyHint"] is (name in read_only) for name in tools)
+    assert tools["cancel_order"]["annotations"]["destructiveHint"] is True
     # Who the customer is comes from the token only; the model has no way to pass it.
-    assert tools["get_my_orders"]["inputSchema"].get("properties", {}) == {}
-    assert set(tools["get_order"]["inputSchema"]["properties"]) == {"order_number"}
-    assert set(tools["check_eligibility"]["inputSchema"]["properties"]) == {"order_number", "action", "amount"}
+    properties = {name: set(t["inputSchema"].get("properties", {})) for name, t in tools.items()}
+    assert properties == {
+        "get_my_orders": set(),
+        "get_order": {"order_number"},
+        "check_eligibility": {"order_number", "action", "amount"},
+        "cancel_order": {"order_number"},
+        "request_return": {"order_number", "reason"},
+        "request_refund": {"order_number", "amount", "reason"},
+    }
 
 
 # --- who is calling -------------------------------------------------------------------
@@ -121,7 +129,7 @@ def test_eligibility_uses_the_business_rules(mcp_client, users):
     assert check(mcp_client, sneha, "ORD1004", "return")["decision"] == "approve"  # delivered 3 days ago
     assert check(mcp_client, arun, "ORD1001", "return")["decision"] == "review"  # delivered 12 days ago
     assert check(mcp_client, sneha, "ORD1004", "refund", amount=500)["decision"] == "approve"
-    assert check(mcp_client, sneha, "ORD1004", "refund")["decision"] == "review"  # full ₹4999 is over the limit
+    assert check(mcp_client, sneha, "ORD1004", "refund")["decision"] == "review"  # full LKR 4999 is over the limit
 
 
 def test_unknown_action_is_rejected_by_the_schema(mcp_client, users):
@@ -131,7 +139,7 @@ def test_unknown_action_is_rejected_by_the_schema(mcp_client, users):
 
 def test_refund_check_counts_earlier_refunds(mcp_client, users, db):
     sneha = users["sneha@example.com"]
-    order = db.scalars(select(Order).where(Order.order_number == "ORD1004")).one()  # total ₹4999
+    order = db.scalars(select(Order).where(Order.order_number == "ORD1004")).one()  # total LKR 4999
     db.add_all([
         SupportRequest(order_id=order.id, user_id=sneha.id, type=RequestType.REFUND, amount=4000, status=RequestStatus.PENDING),
         SupportRequest(order_id=order.id, user_id=sneha.id, type=RequestType.REFUND, amount=900, status=RequestStatus.REJECTED),
@@ -139,4 +147,48 @@ def test_refund_check_counts_earlier_refunds(mcp_client, users, db):
     db.commit()
     result = check(mcp_client, customer_token(users, "sneha@example.com"), "ORD1004", "refund", amount=1000)
     assert result["decision"] == "refuse"
-    assert "999" in result["reason"]  # 4999 - 4000 pending; the rejected 900 doesn't count
+    assert "LKR 999" in result["reason"]  # 4999 - 4000 pending; the rejected 900 doesn't count
+
+
+# --- write tools ---------------------------------------------------------------------------
+
+
+def test_customer_cancels_own_processing_order(mcp_client, users):
+    token = customer_token(users, "rahul@example.com")
+    result = call(mcp_client, "cancel_order", token, order_number="ORD1003")["structuredContent"]
+    assert (result["decision"], result["message"]) == ("approve", "Order ORD1003 has been cancelled.")
+    assert call(mcp_client, "get_order", token, order_number="ORD1003")["structuredContent"]["status"] == "cancelled"
+    assert call(mcp_client, "cancel_order", token, order_number="ORD1003")["structuredContent"]["decision"] == "refuse"
+
+
+def test_cannot_cancel_someone_elses_order(mcp_client, users, db):
+    result = call(mcp_client, "cancel_order", customer_token(users, "sneha@example.com"), order_number="ORD1003")  # Rahul's
+    assert "No order" in error_text(result)
+    order = db.scalars(select(Order).where(Order.order_number == "ORD1003")).one()
+    db.refresh(order)
+    assert order.status.value == "processing"
+
+
+def test_guest_cannot_change_anything(mcp_client, users):
+    token = create_guest_token(users["sneha@example.com"].id, "ORD1004")
+    for tool, args in [("cancel_order", {}), ("request_return", {}), ("request_refund", {"amount": 100})]:
+        assert "log in with their password" in error_text(call(mcp_client, tool, token, order_number="ORD1004", **args))
+
+
+def test_return_and_refund_requests(mcp_client, users):
+    sneha, arun = customer_token(users, "sneha@example.com"), customer_token(users, "arun@example.com")
+    ret = call(mcp_client, "request_return", sneha, order_number="ORD1004", reason="Too small")["structuredContent"]
+    assert ret["decision"] == "approve"  # delivered 3 days ago
+    assert check(mcp_client, sneha, "ORD1004", "return")["decision"] == "refuse"  # already requested
+
+    late = call(mcp_client, "request_return", arun, order_number="ORD1001")["structuredContent"]
+    assert late["decision"] == "review"  # delivered 12 days ago
+    assert "now with our team" in late["message"]
+
+    refund = call(mcp_client, "request_refund", sneha, order_number="ORD1004", amount=500)["structuredContent"]
+    assert (refund["decision"], refund["action"]) == ("approve", "refund")
+
+
+def test_overlong_reason_is_rejected_by_the_schema(mcp_client, users):
+    result = call(mcp_client, "request_return", customer_token(users, "sneha@example.com"), order_number="ORD1004", reason="x" * 501)
+    assert result["isError"] is True

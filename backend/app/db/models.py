@@ -1,4 +1,4 @@
-"""Database tables. Money is stored as whole rupees (Integer), never float."""
+"""Database tables. Money is stored as whole LKR amounts (Integer), never float."""
 
 import enum
 from datetime import datetime

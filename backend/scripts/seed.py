@@ -23,7 +23,7 @@ ADMIN_EMAIL = "admin@example.com"
 RANDOM_CUSTOMERS = 42
 RANDOM_ORDERS = 300
 
-# (sku, name, category, price in rupees). 
+# (sku, name, category, price in LKR). 
 PRODUCTS = [
     ("MOU-001", "Wireless Mouse", "Accessories", 499),
     ("AUD-001", "Bluetooth Headphones", "Audio", 2999),

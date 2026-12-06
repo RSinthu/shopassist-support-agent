@@ -96,7 +96,7 @@ erDiagram
 | `sku` | VARCHAR(32) | **UNIQUE** | Stock Keeping Unit code |
 | `name` | VARCHAR(200) | NOT NULL | Product name |
 | `category` | VARCHAR(100) | NOT NULL | Category (Audio, Mobile, etc.) |
-| `price` | INTEGER | CHECK: `>= 0` | Price in whole rupees |
+| `price` | INTEGER | CHECK: `>= 0` | Price in whole LKR |
 
 ### 3. `orders`
 
@@ -106,7 +106,7 @@ erDiagram
 | `order_number` | VARCHAR(20) | **UNIQUE**, indexed | Display number (ORD1001) |
 | `user_id` | INTEGER | **FK → users.id**, indexed | Who placed the order |
 | `status` | VARCHAR(20) | CHECK: processing/shipped/delivered/cancelled | Current status |
-| `total` | INTEGER | NOT NULL | Total amount in rupees |
+| `total` | INTEGER | NOT NULL | Total amount in LKR |
 | `city` | VARCHAR(100) | NOT NULL | Delivery city |
 | `tracking_number` | VARCHAR(50) | nullable | Courier tracking ID |
 | `ordered_at` | DATETIME(tz) | NOT NULL | When order was placed |

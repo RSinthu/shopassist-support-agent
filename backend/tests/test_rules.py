@@ -135,7 +135,7 @@ def test_refund_over_limit_goes_to_admin_review(amount):
 def test_refund_cannot_exceed_order_total():
     result = can_refund(big_order(), amount=5001)
     assert result.decision == Decision.REFUSE
-    assert "5000" in result.reason
+    assert "LKR 5000" in result.reason
 
 
 def test_small_refunds_cannot_be_split_to_dodge_the_limit():
@@ -146,5 +146,5 @@ def test_small_refunds_cannot_be_split_to_dodge_the_limit():
 def test_refunds_count_towards_the_order_total():
     result = can_refund(big_order(), amount=1500, already_refunded=4000)
     assert result.decision == Decision.REFUSE
-    assert "1000" in result.reason
+    assert "LKR 1000" in result.reason
     assert "fully refunded" in can_refund(big_order(), amount=1, already_refunded=5000).reason

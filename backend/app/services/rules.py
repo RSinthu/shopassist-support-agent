@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from app.db.models import Order, OrderStatus
 
 RETURN_WINDOW_DAYS = 7
-REFUND_AUTO_LIMIT = 2000  # rupees; refunds above this need an admin
+REFUND_AUTO_LIMIT = 2000  # LKR; refunds above this need an admin
 
 
 class Decision(enum.StrEnum):
@@ -98,17 +98,17 @@ def can_refund(order: Order, amount: int, already_refunded: int = 0) -> RuleResu
     if order.status != OrderStatus.DELIVERED:
         return RuleResult(Decision.REFUSE, _REFUND_REFUSED[order.status])
     if amount <= 0:
-        return RuleResult(Decision.REFUSE, "The refund amount must be more than 0.")
+        return RuleResult(Decision.REFUSE, "The refund amount must be more than LKR 0.")
 
     remaining = order.total - already_refunded
     if remaining <= 0:
         return RuleResult(Decision.REFUSE, "This order has already been fully refunded.")
     if amount > remaining:
-        return RuleResult(Decision.REFUSE, f"That's more than the {remaining} still refundable on this order.")
+        return RuleResult(Decision.REFUSE, f"That's more than the LKR {remaining} still refundable on this order.")
 
     if already_refunded + amount <= REFUND_AUTO_LIMIT:
-        return RuleResult(Decision.APPROVE, f"A refund of {amount} can be issued right away.")
+        return RuleResult(Decision.APPROVE, f"A refund of LKR {amount} can be issued right away.")
     return RuleResult(
         Decision.REVIEW,
-        f"Refunds over {REFUND_AUTO_LIMIT} on an order are checked by a team member, so this one will be reviewed.",
+        f"Refunds over LKR {REFUND_AUTO_LIMIT} on an order are checked by a team member, so this one will be reviewed.",
     )
