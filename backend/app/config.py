@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr | None = None
     llm_model: str = "gpt-4o-mini"
 
+    # Agent: the MCP endpoint it calls for order tools (this same app's /mcp by default)
+    mcp_url: str = "http://127.0.0.1:8000/mcp"
+
 
 @lru_cache
 def get_settings() -> Settings:

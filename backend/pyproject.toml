@@ -6,6 +6,8 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi[standard]>=0.165.0",
+    "langchain-openai>=1.8.7",
+    "langgraph>=1.2.25",
     "mcp>=2.3.0",
     "psycopg[binary]>=3.3.9",
     "pwdlib[argon2]>=0.4.2",
