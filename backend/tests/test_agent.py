@@ -5,9 +5,7 @@ from contextlib import nullcontext
 
 import httpx2
 import pytest
-from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
-from pydantic import Field
 from sqlalchemy import select
 
 from app.agent.graph import AgentContext, build_graph
@@ -18,6 +16,7 @@ from app.main import app
 from app.mcp_server import server
 from app.mcp_server.server import mcp_http_app
 from scripts.seed import seed
+from tests.fakes import ScriptedModel, tool_call
 
 MCP_URL = "http://localhost:8000/mcp"  # the MCP SDK only accepts localhost Host headers
 
@@ -42,25 +41,6 @@ async def tools(tokens):
 
     async with mcp_http_app.lifespan():
         yield MCPTools(MCP_URL, http_client_factory=in_process)
-
-
-class ScriptedModel(GenericFakeChatModel):
-    """Replies with the given messages in order, and remembers what it was shown."""
-
-    bound_tools: list = Field(default_factory=list)
-    seen: list = Field(default_factory=list)
-
-    def bind_tools(self, tools, **kwargs):
-        self.bound_tools = list(tools)
-        return self
-
-    def _generate(self, messages, *args, **kwargs):
-        self.seen.append(list(messages))
-        return super()._generate(messages, *args, **kwargs)
-
-
-def tool_call(name: str, **args) -> AIMessage:
-    return AIMessage("", tool_calls=[{"name": name, "args": args, "id": f"call_{name}"}])
 
 
 # --- the MCP connection -------------------------------------------------------------------
